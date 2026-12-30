@@ -195,17 +195,17 @@ jobs:
           path: uefi-sheng
           submodules: false
 
-      - name: patch ShengUfs to target linux partition
+      - name: patch ShengUfs to target unixnu partition
         run: |
           python3 - <<'PY'
           from pathlib import Path
           p = Path("device/drivers/ShengUfs/RootLayout.h")
           text = p.read_text()
           old = 'static const char wanted[] = "userdata";'
-          new = 'static const char wanted[] = "linux";'
+          new = 'static const char wanted[] = "unixnu";'
           assert old in text, f"Expected target string not found in {p}"
           p.write_text(text.replace(old, new, 1))
-          print("Patched RootLayout.h -> linux")
+          print("Patched RootLayout.h -> unixnu")
           PY
 
       - name: patch QcomCamera with PR #1 10-bit BT.709 ISP overhaul
@@ -586,8 +586,8 @@ jobs:
           PY
             exit 1
           fi
-          grep -Fq 'static const char wanted[] = "linux";' drivers/ShengUfs/RootLayout.h || {
-            echo "ERROR: RootLayout.h was reverted away from linux!" >&2
+          grep -Fq 'static const char wanted[] = "unixnu";' drivers/ShengUfs/RootLayout.h || {
+            echo "ERROR: RootLayout.h was reverted away from unixnu!" >&2
             exit 1
           }
 
