@@ -73,6 +73,23 @@ jobs:
           path: device
           submodules: recursive
 
+      - name: dual-boot target unixnu partition
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          source = Path("device/drivers/ShengUfs/RootLayout.h")
+          text = source.read_text(encoding="utf-8")
+          old = 'static const char wanted[] = "userdata";'
+          new = 'static const char wanted[] = "unixnu";'
+          if old in text:
+              text = text.replace(old, new, 1)
+              source.write_text(text, encoding="utf-8")
+          elif new not in text:
+              raise SystemExit("RootLayout target partition is neither userdata nor unixnu")
+          print("RootLayout target partition: unixnu")
+          PY
+
       - name: resolve refs and build paths
         id: refs
         env:
