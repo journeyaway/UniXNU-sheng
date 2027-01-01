@@ -520,15 +520,34 @@ static inline unsigned sheng_disp_standby_format_row(
     return (size_t)n >= cap ? (unsigned)(cap - 1u) : (unsigned)n;
 }
 
+static inline int sheng_disp_mmio_ready_state(uint32_t state, int in_system_sleep,
+                                              int clocks_gated, uint32_t audit_mmio_ready)
+{
+    if (in_system_sleep || clocks_gated || !audit_mmio_ready) return 0;
+    return (state == SHENG_DISP_STATE_AWAKE || state == SHENG_DISP_STATE_FAULTED) ? 1 : 0;
+}
+
 void sheng_display_standby_probe(void) __attribute__((weak_import));
 unsigned sheng_display_standby_diag_row(unsigned index, char *row, unsigned size) __attribute__((weak_import));
 int sheng_display_standby_control(int set, int value) __attribute__((weak_import));
 void sheng_display_standby_notify(bool off) __attribute__((weak_import));
 bool sheng_display_standby_wait_awake(void) __attribute__((weak_import));
+bool sheng_display_standby_mmio_ready(void) __attribute__((weak_import));
+bool sheng_display_standby_clocks_gated(void) __attribute__((weak_import));
+bool sheng_display_standby_mmio_enter(void) __attribute__((weak_import));
+void sheng_display_standby_mmio_exit(void) __attribute__((weak_import));
 void sheng_display_standby_sleep_quiesce(void) __attribute__((weak_import));
 void sheng_display_standby_wake_async(void) __attribute__((weak_import));
 void sheng_touch_post_display_wake(void) __attribute__((weak_import));
 int sheng_dpu_vblank_register(void (*cb)(void *), void *ctx) __attribute__((weak_import));
+// ShengPanelRate.cpp's way to the internal display's registers (block 0 MDP, 1 and 2 the DSI controllers): between a successful enter and
+// its leave the display is awake with its clocks on, and no standby transition starts.
+int sheng_display_live_enter(void);
+void sheng_display_live_leave(void);
+uint32_t sheng_display_live_read(unsigned block, uint32_t offset);
+void sheng_display_live_write(unsigned block, uint32_t offset, uint32_t value);
+void sheng_panel_rate_probe(void);
+void sheng_panel_rate_recheck(void);
 void sheng_dpu_vblank_arm(bool enable) __attribute__((weak_import));
 uint64_t sheng_dpu_vblank_last_abs(void) __attribute__((weak_import));
 

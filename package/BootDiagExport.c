@@ -710,6 +710,8 @@ extern volatile uint32_t sheng_system_sleeping __attribute__((weak_import));
 extern int armcpu_psci_idle_control(int set, int value) __attribute__((weak_import));
 extern int sheng_cpufreq_panel_off_park_control(int set, int value) __attribute__((weak_import));
 extern int sheng_display_standby_control(int set, int value) __attribute__((weak_import));
+extern int sheng_panel_rate_control(int set, int value) __attribute__((weak_import));
+extern unsigned sheng_panel_rate_diag_row(char *row, unsigned size) __attribute__((weak_import));
 extern int sheng_panel_power_control(int set, int value) __attribute__((weak_import));
 extern int sheng_panel_power_stats(uint32_t out[8]) __attribute__((weak_import));
 extern int sheng_cpufreq_bright_save_control(int set, int value) __attribute__((weak_import));
@@ -804,6 +806,21 @@ static const char d_disp_standby[] BDE_DC = "Opt-in display pipeline standby mod
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_disp_standby, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
             NULL, 0, unixnu_disp_standby, "I", d_disp_standby);
 
+static int unixnu_panel_hz SYSCTL_HANDLER_ARGS {
+#pragma unused(arg1, arg2)
+  if (!&sheng_panel_rate_control) return ENOTSUP;
+  const int auth = unixnu_require_root(req);
+  if (auth) return auth;
+  int value = sheng_panel_rate_control(0, 0);
+  if (value < 0) return ENOTSUP;
+  const int error = sysctl_handle_int(oidp, &value, 0, req);
+  if (error || !req->newptr) return error;
+  return sheng_panel_rate_control(1, value) < 0 ? EINVAL : 0;
+}
+static const char d_panel_hz[] BDE_DC = "Confirmed panel refresh rate; set 60 or 120 (needs boot argument panel-hz)";
+SYSCTL_PROC(_kern, OID_AUTO, unixnu_panel_hz, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+            NULL, 0, unixnu_panel_hz, "I", d_panel_hz);
+
 static int unixnu_panel_bias_sleep SYSCTL_HANDLER_ARGS {
 #pragma unused(arg1, arg2)
   if (!&sheng_panel_power_control) return ENOTSUP;
@@ -850,6 +867,31 @@ static int unixnu_sleep_psci SYSCTL_HANDLER_ARGS {
 static const char d_sleep_psci[] BDE_DC = "Platform sleep deep wait PSCI power_state (0=WFI, 0x40000004=core power-down, 0x41000044=cluster)";
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_sleep_psci, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
             NULL, 0, unixnu_sleep_psci, "I", d_sleep_psci);
+
+extern int boot_reset_hyperos(char *text, unsigned cap) __attribute__((weak));
+extern int boot_reset_bootloader(char *text, unsigned cap) __attribute__((weak));
+
+static int unixnu_reboot_target SYSCTL_HANDLER_ARGS {
+#pragma unused(arg1, arg2)
+  const int auth = unixnu_require_root(req);
+  if (auth) return auth;
+  int value = 0;
+  const int error = sysctl_handle_int(oidp, &value, 0, req);
+  if (error || !req->newptr) return error;
+  char msg[128];
+  if (value == 1) {
+    if (!&boot_reset_hyperos) return ENOTSUP;
+    return boot_reset_hyperos(msg, sizeof(msg)) == 0 ? 0 : EIO;
+  }
+  if (value == 2) {
+    if (!&boot_reset_bootloader) return ENOTSUP;
+    return boot_reset_bootloader(msg, sizeof(msg)) == 0 ? 0 : EIO;
+  }
+  return EINVAL;
+}
+static const char d_reboot_target[] BDE_DC = "Direct dual-boot reset (1=HyperOS ONCE_ANDROID, 2=Fastboot)";
+SYSCTL_PROC(_kern, OID_AUTO, unixnu_reboot_target, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+            NULL, 0, unixnu_reboot_target, "I", d_reboot_target);
 
 static int unixnu_ufs_ah8 SYSCTL_HANDLER_ARGS {
 #pragma unused(arg1, arg2)
@@ -979,6 +1021,23 @@ static const char d_charge_limit[] BDE_DC = "Opt-in battery charge limit percent
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_charge_limit, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, unixnu_charge_limit, "I",
             d_charge_limit);
 
+static int unixnu_charge_speed SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+  if (!&sheng_charge_speed) return ENOTSUP;
+  const int auth = unixnu_require_root(req);
+  if (auth) return auth;
+  int value = (int)__atomic_load_n(&sheng_charge_speed, __ATOMIC_ACQUIRE);
+  const int error = sysctl_handle_int(oidp, &value, 0, req);
+  if (error || !req->newptr) return error;
+  if (value < 0 || !sheng_power_charge_speed_valid((uint32_t)value)) return EINVAL;
+  __atomic_store_n(&sheng_charge_speed, (uint32_t)value, __ATOMIC_RELEASE);
+  if (sheng_battery_charge_limit_refresh) sheng_battery_charge_limit_refresh();
+  return 0;
+}
+static const char d_charge_speed[] BDE_DC = "HyperOS charge speed profile (0=120W boost, 1=cool standard ~45W, 2=gentle overnight ~20W)";
+SYSCTL_PROC(_kern, OID_AUTO, unixnu_charge_speed, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, unixnu_charge_speed, "I",
+            d_charge_speed);
+
 static int unixnu_kb_backlight SYSCTL_HANDLER_ARGS {
 #pragma unused(oidp, arg1, arg2)
   if (!&sheng_kb_backlight_level) return ENOTSUP;
@@ -1018,6 +1077,7 @@ static int unixnu_pm_settings SYSCTL_HANDLER_ARGS {
   const uint32_t mode = sheng_power_read_mode();
   const uint32_t mask = sheng_power_read_settings();
   const uint32_t charge_limit = sheng_power_read_charge_limit();
+  const uint32_t charge_speed = sheng_power_read_charge_speed();
   const uint32_t kb_bl = sheng_power_read_kb_backlight();
   const uint32_t led = sheng_power_read_led_mode();
   const uint32_t ac = (mask & SHENG_PM_BIT_AC_CONNECTED) ? 1u : 0u;
@@ -1029,9 +1089,9 @@ static int unixnu_pm_settings SYSCTL_HANDLER_ARGS {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wformat-nonliteral"
   static const char f_pm[] BDE_DC =
-      "mode=%u mask=0x%x charge_limit=%u kb_bl=%u led=%u ac=%u panel_off=%u sleep=%u stage=%d cb=%d\n";
+      "mode=%u mask=0x%x charge_limit=%u charge_speed=%u kb_bl=%u led=%u ac=%u panel_off=%u sleep=%u stage=%d cb=%d\n";
   const int n = snprintf(text, sizeof text, f_pm,
-                         mode, mask, charge_limit, kb_bl, led, ac, panel_off, sleeping, stage, callbacks);
+                         mode, mask, charge_limit, charge_speed, kb_bl, led, ac, panel_off, sleeping, stage, callbacks);
 #pragma clang diagnostic pop
   if (n <= 0) return ENOTSUP;
   const size_t len = (size_t)n < sizeof text ? (size_t)n : sizeof text - 1;
@@ -1502,6 +1562,12 @@ extern volatile uint32_t sheng_edge_cross_type_steals[2] __attribute__((weak_imp
 extern volatile uint32_t sheng_edge_idle_beside_excess[2] __attribute__((weak_import));
 extern volatile int32_t sheng_sleep_stats[8] __attribute__((weak_import));
 extern volatile int32_t native_buttons_stats[10] __attribute__((weak_import));
+extern volatile int32_t native_dpu9_stats[8] __attribute__((weak_import));
+extern volatile uint32_t native_dpu9_ubwc_diag[10] __attribute__((weak_import));
+extern volatile uint32_t native_dpu9_live_diag[16] __attribute__((weak_import));
+extern uint32_t native_dpu9_layer_stats[2][5] __attribute__((weak_import));
+extern uint32_t native_dpu9_video_stats[15] __attribute__((weak_import));
+extern volatile int32_t native_dpu9_ubwc_mode __attribute__((weak_import));
 extern unsigned sheng_thermal_row(unsigned index, char *row, unsigned size) __attribute__((weak_import));
 
 // Live read-only display/GPU telemetry snapshot for SSH 120 Hz A/B benchmarking without rebooting into linux-log.
@@ -1585,6 +1651,43 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
       "[swap stats] validated=%u kicks=%u in_flight=%u not_ready=%u no_head=%u latch=%u fence_waits=%u copy=%u blank=%u flips=%u latches=%u retires=%u slow=%u longest=%uus max_depth=%u\n";
     const volatile uint32_t *w = native_legacy_swapstat;
     DD_PUT(f_sw, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11], w[12], w[13], w[15]);
+  }
+  if (&native_dpu9_stats && native_dpu9_stats[0] != 0) {
+    static const char f_dpu9[] BL_DC_STR =
+      "[dpu9] reg=%d pres=%d fast=%d full=%d lat=%d hbb=%d err=%d dcs=%d\n";
+    const volatile int32_t *s = native_dpu9_stats;
+    DD_PUT(f_dpu9, s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]);
+    if (&native_dpu9_ubwc_diag) {
+      static const char f_ubwc[] BL_DC_STR =
+        "[dpu9 ubwc] mode=%d ready=%u dec=%x mdss144=%x ctrl2=%u pred=%u flips=%u uerr=%u last=%x reg=%u hbb=%u\n";
+      const volatile uint32_t *u = native_dpu9_ubwc_diag;
+      const int32_t m = &native_dpu9_ubwc_mode ? native_dpu9_ubwc_mode : 0;
+      DD_PUT(f_ubwc, m, u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8], u[9]);
+    }
+    if (&native_dpu9_live_diag) {
+      static const char f_live[] BL_DC_STR =
+        "[dpu9 hw] split=%u boot_lm=%x/%x boot_b3=%x/%x boot_v1x=%u boot_ctl=%x/%x ctl=%x/%x am=%x pm=%x b3=%x b4=%x v0fmt=%x v0op=%x\n";
+      const volatile uint32_t *v = native_dpu9_live_diag;
+      DD_PUT(f_live, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15]);
+    }
+    if (&native_dpu9_video_stats) {
+      static const char f_video[] BL_DC_STR =
+        "[dpu9 video] armed=%u done=%u exit=%u skew=%u wait_left=%u wait_right=%u catchup=%u unavailable=%u reset=%u wait_both=%u periods=%u/%u/%u/%u superseded=%u\n";
+      uint32_t v[15];
+      for (unsigned i = 0; i < 15; ++i)
+        v[i] = __atomic_load_n(&native_dpu9_video_stats[i], __ATOMIC_RELAXED);
+      DD_PUT(f_video, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14]);
+    }
+    if (&native_dpu9_layer_stats) {
+      static const char f_layers[] BL_DC_STR =
+        "[dpu9 layers] n=0/1/2/3/4 present=%u/%u/%u/%u/%u latched=%u/%u/%u/%u/%u\n";
+      uint32_t counts[2][5];
+      for (unsigned row = 0; row < 2; ++row)
+        for (unsigned n = 0; n < 5; ++n)
+          counts[row][n] = __atomic_load_n(&native_dpu9_layer_stats[row][n], __ATOMIC_RELAXED);
+      DD_PUT(f_layers, counts[0][0], counts[0][1], counts[0][2], counts[0][3], counts[0][4],
+             counts[1][0], counts[1][1], counts[1][2], counts[1][3], counts[1][4]);
+    }
   }
   if (&native_legacy_phase1_snapshot && native_legacy_phase1_snapshot(dobs, 40)) {
     static const char f_dobs[] BL_DC_STR = "[direct obs] %02x %016llx %016llx %016llx %016llx\n";
@@ -1710,6 +1813,11 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
       if (!sheng_display_standby_diag_row(di, drow, sizeof drow)) break;
       DD_PUT(f_drow, drow);
     }
+  }
+  if (&sheng_panel_rate_diag_row) {
+    char prow[256];
+    static const char f_prow[] BL_DC_STR = "%s\n";
+    if (sheng_panel_rate_diag_row(prow, sizeof prow)) DD_PUT(f_prow, prow);
   }
   if (&sheng_panel_power_stats && &sheng_panel_power_control) {
     uint32_t pp[8];

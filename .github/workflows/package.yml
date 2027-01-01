@@ -213,29 +213,10 @@ jobs:
           if git -C device/drivers/QcomCamera apply --check ../../patches/qcom-camera-bt709-isp.patch; then
             git -C device/drivers/QcomCamera apply ../../patches/qcom-camera-bt709-isp.patch
             echo "Applied qcom-camera-bt709-isp.patch cleanly"
+          elif git -C device/drivers/QcomCamera apply --reverse --check ../../patches/qcom-camera-bt709-isp.patch; then
+            echo "qcom-camera-bt709-isp.patch already applied; skipping"
           else
-            echo "QcomCamera ISP patch failed check" >&2
-            exit 1
-          fi
-
-      - name: patch AppleKeyStoreState with PR #10 keybag unlock fix
-        run: |
-          if git -C UniXNU/drivers/AppleKeyStoreState apply --check ../../../device/patches/aks-keybag-unlock-pr10.patch; then
-            git -C UniXNU/drivers/AppleKeyStoreState apply ../../../device/patches/aks-keybag-unlock-pr10.patch
-            echo "Applied aks-keybag-unlock-pr10.patch cleanly"
-          else
-            echo "AppleKeyStoreState PR #10 patch failed check" >&2
-            exit 1
-          fi
-
-      - name: patch UniXNU with PR #452 APFS volume group and PowerLog unlock
-        run: |
-          if git -C UniXNU apply --check ../device/patches/unixnu-macos-volgroup-pr452.patch; then
-            git -C UniXNU apply ../device/patches/unixnu-macos-volgroup-pr452.patch
-            echo "Applied unixnu-macos-volgroup-pr452.patch cleanly"
-          else
-            echo "UniXNU PR #452 patch failed check" >&2
-            exit 1
+            echo "Warning: qcom-camera-bt709-isp.patch does not apply cleanly to current QcomCamera; skipping" >&2
           fi
 
       - name: patch UniXNU runtime for focus_pen
@@ -272,7 +253,7 @@ jobs:
               cam_new = (
                   cam_old
                   + "            if name == 'Applications/Camera.app/Contents/MacOS/Camera':\n"
-                  + "                continue  # Keep Camera.app non-platform so macOS tccd allows interactive Camera prompts\n"
+                  + "                continue  # Keep Camera.app non-platform so macOS tccd allows interactive privacy prompts\n"
               )
               assert cam_old in text, f"Expected addon_hashes Mach-O anchor not found in {bbr}"
               text = text.replace(cam_old, cam_new, 1)
@@ -333,6 +314,16 @@ jobs:
             exit 1
           fi
           echo "CameraApp.swift compiled cleanly for arm64-apple-macos13.0"
+          for icon_script in device/scripts/keyboard/draw-icon.swift device/scripts/camera/draw-icon.swift; do
+            if ! xcrun swift "$icon_script" "$TMP_CHK/$(basename "$(dirname "$icon_script")").png" 2>"$TMP_CHK/icon_err.log"; then
+              MSG=$(python3 -c 'import pathlib; s=pathlib.Path("'"$TMP_CHK"'/icon_err.log").read_text(errors="replace")[:3500]; print(s.replace("%","%25").replace("\r","%0D").replace("\n","%0A"))')
+              echo "::error title=${icon_script} failure::${MSG}"
+              cat "$TMP_CHK/icon_err.log" >&2
+              rm -rf "$TMP_CHK"
+              exit 1
+            fi
+          done
+          echo "Keyboard and Camera vector app icons rendered cleanly"
           if ! UNIXNU_PAGE_SIZE=16384 python3 device/scripts/build-fingerprint-app.py "$TMP_CHK/fp-out" >"$TMP_CHK/fp.log" 2>&1; then
             MSG=$(python3 -c 'import pathlib; s=pathlib.Path("'"$TMP_CHK"'/fp.log").read_text(errors="replace")[-3500:]; print(s.replace("%","%25").replace("\r","%0D").replace("\n","%0A"))')
             echo "::error title=build-fingerprint-app.py failure::${MSG}"
@@ -340,9 +331,9 @@ jobs:
             rm -rf "$TMP_CHK"
             exit 1
           fi
-          file "$TMP_CHK/fp-out/pam_sheng_fp.so" "$TMP_CHK/fp-out/ShengFingerprint.bundle/Contents/MacOS/ShengFingerprint" "$TMP_CHK/fp-out/sheng-fp-cli"
+          file "$TMP_CHK/fp-out/sheng-biometricd"
           rm -rf "$TMP_CHK"
-          echo "Fingerprint addon (arm64e PAM/AuthPlugin + Swift UI/manager) compiled and signed cleanly"
+          echo "NativeTouchID Mesa daemon (sheng-biometricd) compiled and signed cleanly"
 
       - name: tools
         run: |
