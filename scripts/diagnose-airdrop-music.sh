@@ -17,6 +17,9 @@ OUT="$HOME/Desktop/sheng-airdrop-music-diag.txt"
   echo
   echo "== AirDrop preferences =="
   defaults read com.apple.NetworkBrowser 2>&1
+  defaults -currentHost read com.apple.NetworkBrowser 2>&1
+  defaults read com.apple.sharingd 2>&1 | head -80
+  defaults find AirDrop 2>&1 | head -80
   defaults read com.apple.rapport 2>&1 | head -60
 
   echo
@@ -31,6 +34,14 @@ OUT="$HOME/Desktop/sheng-airdrop-music-diag.txt"
   echo
   echo "== relevant processes =="
   pgrep -alf 'sharingd|rapportd|wifip2pd|airportd|bluetoothd|Music|Google Chrome' | head -40
+
+  echo
+  echo "== AirDrop compatibility loaded into rapportd? =="
+  vmmap "$(pgrep -x rapportd)" 2>/dev/null | grep -iE 'unixnu_airdrop|unixnu_ids|airdrop'
+
+  echo
+  echo "== airdrop-compat subsystem log =="
+  log show --last 10m --style compact --predicate 'subsystem == "org.unixnu.airdrop-compat"' 2>&1 | tail -100
 
   echo
   echo "== AirDrop / AWDL / rapportd recent log =="
